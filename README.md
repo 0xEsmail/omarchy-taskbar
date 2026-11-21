@@ -3,7 +3,7 @@
 A Windows-style taskbar that lives **inside the Omarchy bar**. Pinned apps and
 running apps sit side by side, so you get a dock without adding a second bar.
 
-<p align="center"><img src="preview.png" alt="Taskbar centered in a bottom Omarchy bar, with a live window preview open above Chrome"></p>
+<p align="center"><img src="preview.png" alt="Taskbar in the Omarchy bar, with a live window preview open above Chrome"></p>
 
 ## Features
 
@@ -31,60 +31,15 @@ git clone https://github.com/0xEsmail/omarchy-taskbar.git
 cd omarchy-taskbar && ./install.sh
 ```
 
-`install.sh` also pins the apps your dock pins. Run it again after editing
-the files to load your changes.
+Taskbar goes after your workspaces. Nothing else on your bar changes. Move
+it with `omarchy bar move 0xesmail.taskbar --section <left|center|right>`.
+`install.sh` also pins the apps your dock pins; re-run it after editing.
 
-## Uninstall
+## Remove
 
 ```bash
-~/.config/omarchy/plugins/0xesmail.taskbar/uninstall.sh
+omarchy plugin remove 0xesmail.taskbar
 ```
-
-This removes Taskbar and can **put your bar back the way it was** before
-this installation set up the Windows layout. It asks first, because bar
-changes you made since installing would be undone:
-
-| Answer or option | What happens |
-|---|---|
-| Enter, `y`, or `--yes` | Bar restored, Taskbar removed |
-| `n`, or `--keep-layout` | Bar left as it is, Taskbar removed |
-| No terminal to ask in, no answer, or an unclear answer | **Nothing changes.** Run again with `--yes` or `--keep-layout` |
-
-Only the bar saved by the installation you're removing is ever restored. A
-reinstall saves your bar afresh, so uninstalling never brings back a layout
-from an earlier installation. If the bar can't be saved when Taskbar first
-loads, Taskbar leaves your layout untouched instead of changing it without a
-way back.
-
-Use this rather than `omarchy plugin remove`, which only deletes the files
-and can't restore your bar.
-
-### Windows layout, set up for you
-
-The first time Taskbar loads, it sets your bar up Windows 11 style:
-
-- the bar moves to the **bottom**
-- Taskbar goes in the **center**, icons only
-- the **clock** goes to the bottom-right corner
-- widgets that sat around the clock move to the right side
-- the indicator icons stay visible instead of showing only on hover
-
-This happens **once** per installation. Before it changes anything, Taskbar
-saves your bar as it was to `~/.local/state/0xesmail.taskbar/bar-before-layout.json`,
-so uninstalling can put it back. `shell.json` is also backed up
-(`shell.json.bak.<time>`). After that Taskbar never moves anything on its
-own, so you can rearrange freely.
-
-- **Keep your current layout:** install with `./install.sh --keep-layout`, or
-  turn off **Windows layout on first run** in Taskbar's settings.
-- **Apply it again later:** right-click ⊞ → **Apply Windows layout**, or run
-  `./setup-layout.sh --force`.
-- **Undo it:** uninstall (below), which puts the bar back for you.
-  `./setup-layout.sh --restore` does just the bar part: your old bar comes
-  back, without Taskbar on it.
-
-Taskbar is a widget, and widgets can't rearrange the bar directly, so
-`setup-layout.sh` does it with Omarchy's own `omarchy bar` commands.
 
 ## Using it
 
@@ -128,7 +83,6 @@ or on the `0xesmail.taskbar` entry in `~/.config/omarchy/shell.json`:
 | `previews` | `true` | Live thumbnails on hover |
 | `showAppsButton` | `true` | Show the ⊞ button |
 | `appsCommand` | `omarchy-shell omarchy.dock apps` | What the ⊞ button runs |
-| `autoLayout` | `true` | Set up the Windows layout the first time Taskbar loads |
 
 ## Keybindings and scripting
 
@@ -151,9 +105,7 @@ in `~/.config/hypr/bindings.lua`.
 | `TaskbarModel.js` | Pure logic: ordering, pins, what a click does |
 | `i18n/en.json` | Strings. Add `<lang>.json` to translate |
 | `tests/model.test.js` | Logic tests: `node tests/model.test.js` |
-| `setup-layout.sh` | The one-time Windows layout (`--force` re-applies, `--restore` undoes) |
-| `install.sh` | Install or update |
-| `uninstall.sh` | Remove and restore the bar |
+| `install.sh` | Install or update from a clone |
 
 Check the plugin with `omarchy plugin validate .` before publishing.
 

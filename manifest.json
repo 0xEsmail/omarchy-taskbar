@@ -27,8 +27,7 @@
       "clickToMinimize": true,
       "previews": true,
       "showAppsButton": true,
-      "appsCommand": "omarchy-shell omarchy.dock apps",
-      "autoLayout": true
+      "appsCommand": "omarchy-shell omarchy.dock apps"
     },
     "schema": [
       {
@@ -76,13 +75,6 @@
         "type": "boolean",
         "label": "Apps button",
         "description": "A start-style button that opens the app grid. Right-click it for taskbar settings.",
-        "defaultValue": true
-      },
-      {
-        "key": "autoLayout",
-        "type": "boolean",
-        "label": "Windows layout on first run",
-        "description": "The first time Taskbar loads, move the bar to the bottom, center Taskbar and put the clock in the corner. Happens once; shell.json is backed up first.",
         "defaultValue": true
       }
     ]

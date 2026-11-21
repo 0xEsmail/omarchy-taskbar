@@ -7,11 +7,8 @@ import qs.Commons as Commons
 import qs.Ui
 import "TaskbarModel.js" as Model
 
-// A Windows-style taskbar that lives inside the Omarchy bar: pinned apps and
-// running apps side by side. Click to launch, focus, cycle or minimize; hover
-// for live previews; right-click for a jump list; drag to reorder.
-//
-// Author: 0xEsmail · MIT License · https://github.com/0xEsmail/omarchy-taskbar
+// Windows-style taskbar for the Omarchy bar.
+// 0xEsmail · MIT · https://github.com/0xEsmail/omarchy-taskbar
 BarWidget {
   id: root
   moduleName: "0xesmail.taskbar"
@@ -33,28 +30,6 @@ BarWidget {
   readonly property bool previewsEnabled: setting("previews", true) !== false
   readonly property bool showAppsButton: setting("showAppsButton", true) !== false
   readonly property string appsCommand: String(setting("appsCommand", "omarchy-shell omarchy.dock apps"))
-  readonly property bool autoLayout: setting("autoLayout", true) !== false
-  readonly property bool layoutApplied: setting("layoutApplied", false) === true
-
-  // ------------------------------------------------------------- first run
-
-  // The first time Taskbar loads, it sets the bar up Windows style: bar at
-  // the bottom, Taskbar in the center, clock in the corner. setup-layout.sh
-  // records layoutApplied when done, so this happens once; turn it off with
-  // autoLayout: false. Plugins cannot move other widgets themselves, so the
-  // script does it through Omarchy's own `omarchy bar` commands.
-  readonly property string layoutScript: decodeURIComponent(String(Qt.resolvedUrl("setup-layout.sh")).replace(/^file:\/\//, ""))
-
-  function applyLayout(force) {
-    Util.execDetached("bash " + Util.shellQuote(root.layoutScript) + (force ? " --force" : ""))
-  }
-
-  Timer {
-    // Let the bar settle before rearranging it.
-    interval: 1500
-    running: root.autoLayout && !root.layoutApplied && !!root.bar
-    onTriggered: root.applyLayout(false)
-  }
 
   // ------------------------------------------------------------- geometry
 
@@ -101,8 +76,7 @@ BarWidget {
     root.saveSettings({ pinned: pins })
   }
 
-  // The session order of apps, as desktop ids, set by Move left/right and
-  // by pinning.
+  // Session order of desktop ids.
   property var order: []
 
   function shownKeys() {
@@ -222,15 +196,14 @@ BarWidget {
     return root.itemsByKey[key] || null
   }
 
-  // Slots follow this model rather than the items list, so a button survives
-  // a window opening or closing instead of being rebuilt under the pointer.
+  // Keeps buttons alive across window changes instead of rebuilding them.
   ListModel { id: itemModel }
 
   onItemsChanged: syncItemModel()
   Component.onCompleted: {
     syncItemModel()
     root.barHost = root.findBarHost()
-    Qt.callLater(root.liftAboveBarDrag)
+    root.deferLift()
   }
 
   function syncItemModel() {
@@ -250,8 +223,7 @@ BarWidget {
 
   // ------------------------------------------------------------- launching
 
-  // An app launched from the taskbar pulses until a new window of it shows
-  // up, or for ten seconds if none does.
+  // Launching apps pulse until a new window appears (max 10s).
   property var launches: ({})
 
   function isLaunching(key) {
@@ -285,8 +257,7 @@ BarWidget {
     var next = Object.assign({}, root.launches)
     next[item.key] = { at: Date.now(), windows: item.windows.length }
     root.launches = next
-    // Terminal apps go through Omarchy's TUI launcher, everything else
-    // through gtk-launch in its own scope, as the app launcher does.
+    // Same launch path as Omarchy's app launcher.
     if (entry.runInTerminal) {
       var words = (entry.command || []).filter(function(word) { return !/^%[a-zA-Z]$/.test(String(word)) })
       if (words.length > 0) {
@@ -299,10 +270,7 @@ BarWidget {
 
   // ------------------------------------------------------------- windows
 
-  // Hyprland warps the pointer onto a window it focuses (and on a workspace
-  // change), which would yank the mouse off the taskbar after every click.
-  // Run the steps as one Lua eval with cursor.no_warps switched on around
-  // them, restoring the user's own value afterwards.
+  // Focus without Hyprland warping the cursor to the window.
   function warplessLua(steps) {
     return "local prev = hl.get_config(\"cursor.no_warps\") "
       + "if prev == nil then prev = false end "
@@ -324,8 +292,7 @@ BarWidget {
     return "window = \"address:" + Model.hyprAddress(window.address) + "\""
   }
 
-  // Brings a window forward, focused and on top. A minimized one first comes
-  // back to the workspace in front of the user.
+  // Focus and raise; minimized windows come back to the current workspace.
   function focusWindow(window) {
     if (!window) return
     if (!Model.hyprAddress(window.address)) {
@@ -347,8 +314,7 @@ BarWidget {
     root.dispatch(steps, after)
   }
 
-  // Parks a window on the minimized special workspace, the same place
-  // Omarchy's own dock minimizes to, and hands focus back to its workspace.
+  // Same minimized workspace Omarchy's dock uses.
   function minimizeWindow(window) {
     if (!window || window.minimized || !Model.hyprAddress(window.address)) return
     var target = root.windowTarget(window)
@@ -402,10 +368,7 @@ BarWidget {
 
   // ------------------------------------------------------------- IPC
 
-  // omarchy-shell 0xesmail.taskbar activate 1   -> click the first app
-  // omarchy-shell 0xesmail.taskbar launch 2     -> new window of the second app
-  // omarchy-shell 0xesmail.taskbar pin firefox  -> pin by desktop id
-  // omarchy-shell 0xesmail.taskbar pinFocused   -> pin the focused window's app
+  // omarchy-shell 0xesmail.taskbar activate|launch <n>, pin|unpin <id>, pinFocused
   ShellIpc {
     target: "0xesmail.taskbar"
 
@@ -422,16 +385,7 @@ BarWidget {
 
   // ------------------------------------------------------------- reorder
 
-  // Drag an app, with the left or right button, to move it. A click that
-  // does not move still clicks, and the right-click menu also has
-  // Move left / Move right.
-  //
-  // The bar lays a handler over every widget that takes any left-button
-  // drag, to move the widget or remove it when dragged off the bar. Taskbar
-  // lifts its own slot's widget area above that handler (liftAboveBarDrag),
-  // so its icons get their presses first. If a future bar is built
-  // differently and the lift finds nothing, left-drags go back to moving
-  // the widget, and right-drag still reorders.
+  // Raise our slot above the bar's widget-drag handler so icons can be dragged.
   property Item liftedArea: null
   property Item barHost: null
 
@@ -454,22 +408,33 @@ BarWidget {
   function liftAboveBarDrag() {
     var slot = root.findBarSlot()
     var holder = slot ? slot.widgetHolder : null
-    // The widget area is the holder's parent and a sibling of the bar's drag
-    // handler; only siblings stack against each other.
+    // Only siblings stack, so raise the holder's parent.
     var area = holder && holder.parent && holder.parent.parent === slot ? holder.parent : null
     if (root.liftedArea && root.liftedArea !== area) root.liftedArea.z = 0
     if (area) area.z = 1
     root.liftedArea = area
   }
 
+  // Skips deferred calls once the shell has destroyed this widget.
+  readonly property var lifeToken: ({ alive: true })
+
+  function deferLift() {
+    var token = root.lifeToken
+    Qt.callLater(function() { if (token.alive) root.liftAboveBarDrag() })
+  }
+
   Connections {
     target: root.barHost
     ignoreUnknownSignals: true
     // Moved to another section: lift the new slot's area instead.
-    function onParentChanged() { Qt.callLater(root.liftAboveBarDrag) }
+    function onParentChanged() { root.deferLift() }
   }
 
-  Component.onDestruction: if (root.liftedArea) root.liftedArea.z = 0
+  Component.onDestruction: {
+    root.lifeToken.alive = false
+    root.barHost = null
+    if (root.liftedArea) root.liftedArea.z = 0
+  }
 
   property int dragIndex: -1
   property int dropIndex: -1
@@ -488,8 +453,7 @@ BarWidget {
   function startDrag(index) {
     root.closeMenu()
     root.closePreview()
-    // The landing slot first: with only the dragged slot set, every slot
-    // before it would count as in between for a moment.
+    // Set the drop slot first to avoid a one-frame shift.
     root.dropIndex = index
     root.dragIndex = index
   }
@@ -627,8 +591,7 @@ BarWidget {
   implicitWidth: root.vertical ? root.barSize : strip.implicitWidth
   implicitHeight: root.vertical ? strip.implicitHeight : root.barSize
 
-  // Takes left presses in the gaps between icons, so a stray drag there
-  // cannot pick up the whole widget and drop it off the bar.
+  // Catches presses between icons so the bar can't drag the widget away.
   MouseArea {
     anchors.fill: parent
     acceptedButtons: Qt.LeftButton
@@ -795,8 +758,7 @@ BarWidget {
       NumberAnimation { duration: Style.duration(150); easing.type: Easing.OutCubic }
     }
 
-    // While dragged, the button's content follows the pointer; the slot
-    // itself stays put so the layout does not shift under the drag.
+    // Only the content moves while dragged; the slot stays put.
     Item {
       id: content
       anchors.fill: parent
@@ -872,9 +834,7 @@ BarWidget {
         font.pixelSize: Style.font.body
       }
 
-      // Running indicator under the icon (like Windows, on a top or bottom
-      // bar alike): a dot for running, a wide accent bar for focused, red
-      // for urgent, faint when minimized.
+      // Running indicator: short when running, long when focused.
       Rectangle {
         id: indicator
         visible: slot.running || slot.launching
@@ -925,8 +885,7 @@ BarWidget {
       property point pressPoint
       property bool dragged: false
 
-      // In the strip's coordinates, which stay still while the button's
-      // content moves, so each move is not fed back into the next.
+      // Strip coordinates stay still while the content moves.
       function stripPoint(event) {
         return slotMouse.mapToItem(strip, event.x, event.y)
       }
@@ -1155,8 +1114,7 @@ BarWidget {
           constraintSize: Qt.size(Math.round(thumbBox.width * 1.5), Math.round(thumbBox.height * 1.5))
         }
 
-        // Nothing captured yet (or a minimized window Hyprland is not
-        // drawing): show the app icon instead.
+        // No capture yet (or minimized): show the icon.
         Image {
           visible: !shot.hasContent
           anchors.centerIn: parent
@@ -1366,13 +1324,6 @@ BarWidget {
       }
 
       MenuSeparator { visible: root.settingsMenuOpen }
-
-      MenuRow {
-        visible: root.settingsMenuOpen
-        text: strings.t("settings.applyLayout")
-        hint: strings.t("settings.applyLayoutHint")
-        onTriggered: root.applyLayout(true)
-      }
 
       MenuRow {
         visible: root.settingsMenuOpen

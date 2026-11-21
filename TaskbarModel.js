@@ -1,6 +1,4 @@
-// Taskbar state that does not need Quickshell: which apps show, in what
-// order, and what a click on one should do. Kept free of QML so it can be
-// tested with plain node (see tests/model.test.js).
+// Pure taskbar logic, tested with node (tests/model.test.js).
 
 var MINIMIZED_WORKSPACE = "special:minimized"
 
@@ -24,10 +22,7 @@ function isMinimizedWorkspace(name) {
   return String(name || "") === MINIMIZED_WORKSPACE
 }
 
-// Which windows the taskbar lists. Minimized windows always show (the taskbar
-// is the way back to them); other special workspaces such as the scratchpad
-// stay out. filter is "all", "monitor" (windows on this bar's monitor) or
-// "workspace" (windows on the workspace this bar's monitor is showing).
+// filter: "all", "monitor" or "workspace". Minimized windows always show.
 function isTaskbarWindow(window, filter, monitorName, workspaceId) {
   if (!window || !window.key) return false
   if (window.minimized === true) return true
@@ -37,8 +32,7 @@ function isTaskbarWindow(window, filter, monitorName, workspaceId) {
   return true
 }
 
-// Pinned apps first, in pin order, running or not; then running apps that
-// are not pinned, in the order their first window appeared.
+// Pinned apps first, then other running apps.
 function buildItems(pinned, windows, filter, monitorName, workspaceId) {
   var items = []
   var byKey = {}
@@ -61,8 +55,7 @@ function buildItems(pinned, windows, filter, monitorName, workspaceId) {
   return items
 }
 
-// Applies the session order: an app keeps its slot while it stays on the
-// taskbar; newcomers go at the end.
+// Known keys keep their slot; newcomers go at the end.
 function orderItems(items, order) {
   var byKey = {}
   for (var i = 0; i < (items || []).length; i++) byKey[items[i].key] = items[i]
@@ -87,8 +80,7 @@ function orderWithKeyAt(order, key, index) {
   return keys
 }
 
-// Pins to save for a given order: pinned apps in that order, then pins the
-// taskbar is not currently showing (app not installed) where they were.
+// Pins in the new order; pins not shown (app not installed) are kept.
 function pinsInOrder(order, pinnedSet, allPinned) {
   var result = (order || []).filter(function(key) { return pinnedSet[key] === true })
   for (var i = 0; i < (allPinned || []).length; i++) {
@@ -97,9 +89,7 @@ function pinsInOrder(order, pinnedSet, allPinned) {
   return result
 }
 
-// Which window a click brings forward: windows on the visible workspace
-// first, then minimized ones, then those elsewhere. Clicking again while one
-// is focused moves on to the next. Windows are { workspaceId, minimized, activated }.
+// Current workspace first, then minimized, then elsewhere; cycles if one is focused.
 function pickWindow(windows, workspaceId) {
   var list = windows || []
   if (list.length === 0) return -1
@@ -118,11 +108,7 @@ function pickWindow(windows, workspaceId) {
   return order[0]
 }
 
-// What a left click on an app does, Windows style:
-//   not running                      -> launch
-//   its only window has focus        -> minimize (when clickToMinimize)
-//   otherwise                        -> focus / cycle to the next window
-// Returns { action: "launch" | "minimize" | "focus", index }.
+// Left click: launch, minimize the only focused window, or focus/cycle.
 function clickAction(windows, workspaceId, clickToMinimize) {
   var list = windows || []
   if (list.length === 0) return { action: "launch", index: -1 }
@@ -131,7 +117,7 @@ function clickAction(windows, workspaceId, clickToMinimize) {
   return { action: "focus", index: pickWindow(list, workspaceId) }
 }
 
-// The window index a scroll step lands on, wrapping around.
+// Scroll step through windows, wrapping.
 function stepWindow(windows, step) {
   var list = windows || []
   if (list.length === 0) return -1
@@ -141,9 +127,7 @@ function stepWindow(windows, step) {
   return ((current + step) % list.length + list.length) % list.length
 }
 
-// The slot a dragged button would land in: the first slot whose center lies
-// past the pointer, counted once the dragged slot has left its place.
-// centers are the slots' centers along the bar, in order.
+// Drop slot for a drag, counted once the dragged slot has left its place.
 function dropIndex(centers, fromIndex, pointer) {
   var count = (centers || []).length
   if (count === 0) return fromIndex
@@ -155,11 +139,7 @@ function dropIndex(centers, fromIndex, pointer) {
   return Math.max(0, Math.min(count - 1, target))
 }
 
-// A terminal app's window carries the app id its launcher gave the terminal,
-// which no desktop entry names as its class. The entry that passes that app
-// id claims it, and so does a terminal entry for the command Omarchy's TUI
-// launcher named it after (org.omarchy.nvim for nvim). Entries are
-// { id, execString, command, runInTerminal }.
+// Desktop entry for a terminal app's window (--app-id=… or org.omarchy.<cmd>).
 function claimingEntryId(appId, entries) {
   var id = String(appId || "")
   if (!id) return ""

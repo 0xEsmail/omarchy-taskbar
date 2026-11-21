@@ -31,8 +31,6 @@
   "settings.filterWorkspace": "This workspace",
   "settings.previews": "Live window previews",
   "settings.clickToMinimize": "Click focused app to minimize",
-  "settings.applyLayout": "Apply Windows layout",
-  "settings.applyLayoutHint": "Bottom bar, centered",
   "settings.pinFocused": "Pin the focused app",
   "settings.hideAppsButton": "Hide this apps button"
 }
