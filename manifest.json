@@ -21,7 +21,7 @@
     "defaultSection": "left",
     "defaults": {
       "pinned": [],
-      "labels": "focused",
+      "labels": "none",
       "maxLabelWidth": 180,
       "filter": "all",
       "clickToMinimize": true,
@@ -36,7 +36,7 @@
         "label": "Window titles",
         "description": "Show titles next to icons: none, focused app only, or every running app.",
         "options": ["none", "focused", "all"],
-        "defaultValue": "focused"
+        "defaultValue": "none"
       },
       {
         "key": "maxLabelWidth",

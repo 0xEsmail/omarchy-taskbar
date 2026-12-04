@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Io
 import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
@@ -18,8 +19,8 @@ BarWidget {
   // ------------------------------------------------------------- settings
 
   readonly property string labelsMode: {
-    var value = String(setting("labels", "focused"))
-    return ["none", "focused", "all"].indexOf(value) >= 0 ? value : "focused"
+    var value = String(setting("labels", "none"))
+    return ["none", "focused", "all"].indexOf(value) >= 0 ? value : "none"
   }
   readonly property int maxLabelWidth: Math.max(60, Math.min(600, Number(setting("maxLabelWidth", 180)) || 180))
   readonly property string filterMode: {
@@ -136,10 +137,44 @@ BarWidget {
     return item ? String(item.key) : ""
   }
 
+  // Local patch: Qt's own theme lookup finds nothing in some icon themes
+  // (e.g. Yaru), so index app icons from the XDG icon dirs once, the same way
+  // Omarchy's AppLibrary does for the dock, and look there first.
+  property var iconIndex: ({})
+  property var pendingIconIndex: ({})
+
+  Process {
+    id: iconIndexScan
+    running: true
+    command: ["bash", "-c", [
+      'dirs="$HOME/.icons $HOME/.local/share/icons";',
+      'IFS=":"; for d in ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do dirs="$dirs $d/icons"; done; unset IFS;',
+      '{',
+      '  for base in $dirs; do',
+      '    [[ -d $base ]] && find "$base" \\( -path "*/apps/*" -o -path "*/devices/*" \\) \\( -name "*.svg" -o -name "*.png" \\) 2>/dev/null;',
+      '  done;',
+      '  find /usr/share/pixmaps -maxdepth 1 \\( -name "*.svg" -o -name "*.png" \\) 2>/dev/null;',
+      '} | awk \'/\\.svg$/ { print; next } { png[++n] = $0 } END { for (i = 1; i <= n; i++) print png[i] }\''
+    ].join(' ')]
+    stdout: SplitParser {
+      onRead: function(line) {
+        var value = String(line || "").trim()
+        var file = value.slice(value.lastIndexOf("/") + 1)
+        var dot = file.lastIndexOf(".")
+        var name = dot > 0 ? file.slice(0, dot) : file
+        if (name.length > 0 && root.pendingIconIndex[name] === undefined) root.pendingIconIndex[name] = value
+      }
+    }
+    onStarted: root.pendingIconIndex = ({})
+    onExited: root.iconIndex = root.pendingIconIndex
+  }
+
   function iconSource(name) {
     var value = String(name || "")
     if (value.indexOf("file://") === 0 || value.indexOf("image://") === 0) return value
     if (value.charAt(0) === "/") return "file://" + value
+    var indexed = root.iconIndex[value] || root.iconIndex[value.toLowerCase()]
+    if (indexed) return "file://" + indexed
     var themed = value ? Quickshell.iconPath(value, true) : ""
     if (!themed && value) themed = Quickshell.iconPath(value.toLowerCase(), true)
     return themed || Quickshell.iconPath("application-x-executable", true)

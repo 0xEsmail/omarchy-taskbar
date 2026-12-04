@@ -76,7 +76,7 @@ or on the `0xesmail.taskbar` entry in `~/.config/omarchy/shell.json`:
 | Key | Default | Meaning |
 |---|---|---|
 | `pinned` | `[]` | Desktop ids, in order |
-| `labels` | `"focused"` | Titles next to icons: `"none"`, `"focused"` (focused app only), `"all"` |
+| `labels` | `"none"` | Titles next to icons: `"none"`, `"focused"` (focused app only), `"all"` |
 | `maxLabelWidth` | `180` | Longest title, in pixels |
 | `filter` | `"all"` | Which windows to list: `"all"`, `"monitor"` (this monitor), `"workspace"` (visible workspace) |
 | `clickToMinimize` | `true` | Clicking the focused app minimizes it |
