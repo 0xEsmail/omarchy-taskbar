@@ -120,4 +120,35 @@ test("isHyprAddress", () => {
   assert.ok(!M.isHyprAddress("0x1 ; rm"))
 })
 
+
+test("peekLua brings only a real window address over", () => {
+  assert.ok(M.peekLua([], false, "0x55f1a").includes('local bring = "0x55f1a"'))
+  assert.ok(M.peekLua([], false, "0x1\"); os.execute(\"id").includes("local bring = nil"))
+  assert.ok(M.peekLua([], false).includes("local bring = nil"))
+})
+
+test("peekLua with keep leaves a brought window where it is", () => {
+  const lua = M.peekLua([], false, "", { keep: true })
+  assert.ok(lua.indexOf("_G.taskbar_peek_moved = nil") < lua.indexOf("local bring"))
+})
+
+test("peekOpacity clamps to a safe fraction", () => {
+  assert.strictEqual(M.peekOpacity(0), "0")
+  assert.strictEqual(M.peekOpacity(20), "0.2")
+  assert.strictEqual(M.peekOpacity(150), "0.95")
+  assert.strictEqual(M.peekOpacity("x\"); os.execute(\"id"), "0")
+})
+
+test("peekLua animates the bring only when asked", () => {
+  assert.ok(M.peekLua([], false, "0x55f1a").includes("no_anim"))
+  assert.ok(!M.peekLua([], false, "0x55f1a", { animate: true }).includes('value = "1"'))
+  assert.ok(M.peekLua([], false, "0x55f1a", { animate: false }).includes('value = "1"'))
+  assert.ok(M.peekLua([], false, "", { opacity: 30 }).includes('opacity = "0.3 override 0.3 override 0.3 override"'))
+})
+
+test("bringHereLua only accepts a real window address", () => {
+  assert.ok(M.bringHereLua("0x55f1a").includes('"address:0x55f1a"'))
+  assert.strictEqual(M.bringHereLua("0x1\"); os.execute(\"id"), "")
+})
+
 console.log(`ok - ${passed} tests passed`)

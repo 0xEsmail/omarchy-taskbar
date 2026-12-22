@@ -30,6 +30,15 @@ BarWidget {
   readonly property bool clickToMinimize: setting("clickToMinimize", true) !== false
   readonly property bool previewsEnabled: setting("previews", true) !== false
   readonly property bool peekEnabled: setting("peek", true) !== false
+  readonly property int peekDelay: Math.max(0, Math.min(3000, Number(setting("peekDelay", 500)) || 0))
+  readonly property int peekOpacityPercent: Number(setting("peekOpacity", 0)) || 0
+  readonly property bool peekAnimate: setting("peekAnimation", "instant") === "animated"
+
+  function peekOptions(extra) {
+    var opts = { opacity: root.peekOpacityPercent, animate: root.peekAnimate }
+    for (var k in extra) opts[k] = extra[k]
+    return opts
+  }
   readonly property bool showAppsButton: setting("showAppsButton", true) !== false
   readonly property string appsCommand: String(setting("appsCommand", "omarchy-shell omarchy.dock apps"))
 
@@ -309,8 +318,10 @@ BarWidget {
   // ------------------------------------------------------------- windows
 
   // Focus without Hyprland warping the cursor to the window.
-  function warplessLua(steps) {
-    return "local prev = hl.get_config(\"cursor.no_warps\") "
+  // prefix runs first; by default it sends a peeked window back home.
+  function warplessLua(steps, prefix) {
+    return (prefix === undefined ? Model.peekRestoreLua() : prefix)
+      + "local prev = hl.get_config(\"cursor.no_warps\") "
       + "if prev == nil then prev = false end "
       + "hl.config({ cursor = { no_warps = true } }) "
       + "local ok, err = pcall(function() "
@@ -320,8 +331,8 @@ BarWidget {
       + "if not ok then error(err) end"
   }
 
-  function dispatch(steps, after) {
-    var command = "hyprctl eval " + Util.shellQuote(root.warplessLua(steps)) + " >/dev/null"
+  function dispatch(steps, after, prefix) {
+    var command = "hyprctl eval " + Util.shellQuote(root.warplessLua(steps, prefix)) + " >/dev/null"
     if (after && after.length > 0) command += "; sleep 0.4; hyprctl eval " + Util.shellQuote(root.warplessLua(after)) + " >/dev/null"
     Util.execDetached(command)
   }
@@ -331,7 +342,9 @@ BarWidget {
   }
 
   // Focus and raise; minimized windows come back to the current workspace.
-  function focusWindow(window) {
+  // bringHere: a preview was clicked, so the window opens on the screen under
+  // the pointer, even when the click came before any peek brought it over.
+  function focusWindow(window, bringHere) {
     if (!window) return
     if (!Model.hyprAddress(window.address)) {
       if (window.toplevel) window.toplevel.activate()
@@ -340,7 +353,24 @@ BarWidget {
     var target = root.windowTarget(window)
     var steps = []
     var after = []
-    if (window.minimized) {
+    // Clicked while peeking: the peek ends here, and a window brought over
+    // for it stays on this screen.
+    var prefix = undefined
+    if (root.peekAddress) {
+      var kept = Model.hyprAddress(window.address) === root.peekAddress
+      prefix = Model.peekLua([], false, "", root.peekOptions({ keep: kept })) + " "
+      if (kept) after.push("hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"unset\", " + target + " })")
+      peekTimer.stop()
+      peekEndTimer.stop()
+      root.peekHover = null
+      root.peekAddress = ""
+      root.peekBrought = ""
+      root.peekFrozen = null
+      root.peekApplied = ""
+    }
+    if (bringHere) {
+      prefix = (prefix || Model.peekRestoreLua()) + Model.bringHereLua(Model.hyprAddress(window.address)) + " "
+    } else if (window.minimized) {
       var workspace = root.focusedWorkspaceId
       if (!(workspace >= 1)) return
       steps.push("hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"1\", " + target + " })")
@@ -349,7 +379,7 @@ BarWidget {
     }
     steps.push("hl.dsp.focus({ " + target + " })")
     steps.push("hl.dsp.window.alter_zorder({ mode = \"top\", " + target + " })")
-    root.dispatch(steps, after)
+    root.dispatch(steps, after, prefix)
   }
 
   // Same minimized workspace Omarchy's dock uses.
@@ -371,6 +401,7 @@ BarWidget {
   }
 
   function closeWindow(window) {
+    root.endPeek()
     if (window && window.toplevel) window.toplevel.close()
   }
 
@@ -567,6 +598,8 @@ BarWidget {
 
   property var peekHover: null
   property string peekAddress: ""
+  property string peekBrought: ""
+  property var peekFrozen: null
   property string peekApplied: ""
 
   function visibleWorkspaceIds() {
@@ -581,7 +614,7 @@ BarWidget {
     return !!window && !window.minimized && root.visibleWorkspaceIds()[window.workspaceId] === true
   }
 
-  function applyPeek(keepAddress, reset) {
+  function applyPeek(keepAddress, reset, bringAddress) {
     var hide = []
     if (keepAddress) {
       var visible = root.visibleWorkspaceIds()
@@ -594,17 +627,26 @@ BarWidget {
       }
     }
     hide.sort()
-    var key = hide.join(",")
+    var bring = bringAddress || ""
+    var key = hide.join(",") + "|" + bring
     if (key === root.peekApplied && !reset) return
     root.peekApplied = key
-    Quickshell.execDetached(["hyprctl", "eval", Model.peekLua(hide, reset)])
+    Util.execDetached("hyprctl eval " + Util.shellQuote(Model.peekLua(hide, reset, bring, root.peekOptions({}))) + " >/dev/null"
+      + "; sleep 0.4; hyprctl eval " + Util.shellQuote(Model.peekAnimLua()) + " >/dev/null")
   }
 
   function startPeek(window) {
     peekEndTimer.stop()
-    if (!root.peekEnabled || !root.onScreen(window)) { root.endPeek(); return }
-    root.peekAddress = Model.hyprAddress(window.address)
-    root.applyPeek(root.peekAddress, false)
+    var address = window ? Model.hyprAddress(window.address) : ""
+    if (!root.peekEnabled || !Model.isHyprAddress(address)) { root.endPeek(); return }
+    if (!root.peekFrozen && root.previewSlot && root.previewSlot.item)
+      root.peekFrozen = root.previewSlot.item.windows
+    root.peekAddress = address
+    // Always ask to bring it to the screen under the pointer; the Lua leaves
+    // it alone when it is already on that screen's workspace.
+    var bring = address
+    root.peekBrought = bring
+    root.applyPeek(address, false, bring)
   }
 
   function endPeek() {
@@ -613,6 +655,8 @@ BarWidget {
     root.peekHover = null
     if (!root.peekAddress) return
     root.peekAddress = ""
+    root.peekBrought = ""
+    root.peekFrozen = null
     root.applyPeek("", false)
   }
 
@@ -633,7 +677,7 @@ BarWidget {
 
   Timer {
     id: peekTimer
-    interval: 500
+    interval: root.peekDelay
     onTriggered: if (root.peekHover && root.previewOpen) root.startPeek(root.peekHover)
   }
 
@@ -1092,7 +1136,10 @@ BarWidget {
   PopupCard {
     id: previewCard
 
-    readonly property var windows: root.previewSlot && root.previewSlot.item ? root.previewSlot.item.windows : []
+    // Frozen while peeking: moving a window rebuilds the list, which would
+    // recreate every thumbnail under the pointer.
+    readonly property var windows: root.peekFrozen ? root.peekFrozen
+      : (root.previewSlot && root.previewSlot.item ? root.previewSlot.item.windows : [])
     readonly property int tileWidth: {
       var count = Math.max(1, windows.length)
       var room = previewCard.availableCardWidth > 0 ? previewCard.availableCardWidth - previewCard.padding * 2 : root.previewTileWidth * count
@@ -1154,8 +1201,10 @@ BarWidget {
           root.closeWindow(tile.win)
           return
         }
+        // Focus first: closing the preview ends the peek, which would send
+        // a window brought over for it back before the click could keep it.
+        root.focusWindow(tile.win, true)
         root.closePreview()
-        root.focusWindow(tile.win)
       }
     }
 

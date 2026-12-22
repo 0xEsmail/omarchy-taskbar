@@ -170,23 +170,83 @@ function hyprAddress(address) {
 // so a call only touches windows whose state changes, and an empty list
 // undoes the peek. With reset, every window is untagged first (after a reload
 // or crash nothing can stay hidden).
+//
+// bring: a window that is not on screen (minimized, or on a workspace no
+// monitor shows) is moved to the workspace under the cursor for the peek and
+// raised. Hyprland's Lua remembers where it came from; the next call that
+// brings a different window (or none) sends it back first.
 var PEEK_TAG = "0xesmail-taskbar-peek"
 
 function isHyprAddress(address) {
   return /^0x[0-9a-fA-F]{1,16}$/.test(String(address || ""))
 }
 
-function peekLua(addresses, reset) {
+// Sends a window brought over for a peek back where it came from. Prefixed to
+// any other window action, so a click acts on the window in its real place.
+function peekRestoreLua(animate) {
+  return "local m = _G.taskbar_peek_moved "
+    + "if m then _G.taskbar_peek_moved = nil "
+    + "local t = \"address:\" .. m.a "
+    + "if hl.get_window(t) then "
+    + (animate ? "" : "hl.dispatch(hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"1\", window = t })) ")
+    + "hl.dispatch(hl.dsp.window.move({ workspace = m.ws, follow = false, window = t })) "
+    + "_G.taskbar_peek_noanim = _G.taskbar_peek_noanim or {} "
+    + "_G.taskbar_peek_noanim[m.a] = true "
+    + "end end "
+}
+
+// Moves a window to the workspace shown on the monitor under the pointer,
+// unless it is already there. For a click on a preview.
+function bringHereLua(address) {
+  address = hyprAddress(address)
+  if (!isHyprAddress(address)) return ""
+  return "do local t = \"address:" + address + "\" "
+    + "local w = hl.get_window(t) "
+    + "local mon = hl.get_monitor_at_cursor() "
+    + "local here = mon and mon.active_workspace and mon.active_workspace.name "
+    + "if w and w.workspace and here and w.workspace.name ~= here then "
+    + "hl.dispatch(hl.dsp.window.move({ workspace = here, follow = false, window = t })) "
+    + "end end"
+}
+
+// Run a little after a peek: lets moved windows animate again.
+function peekAnimLua() {
+  return "for a in pairs(_G.taskbar_peek_noanim or {}) do "
+    + "if hl.get_window(\"address:\" .. a) then "
+    + "hl.dispatch(hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"unset\", window = \"address:\" .. a })) "
+    + "end end "
+    + "_G.taskbar_peek_noanim = {}"
+}
+
+// Opacity other windows fade to during a peek, as the rule's string.
+function peekOpacity(percent) {
+  var value = Math.round(Number(percent))
+  if (!(value >= 0)) value = 0
+  if (value > 95) value = 95
+  return String(value / 100)
+}
+
+// opts.keep: the window brought over stays where it is now (it was clicked).
+// opts.opacity: percent other windows keep (0 hides them).
+// opts.animate: let Hyprland animate the window coming over and back.
+function peekLua(addresses, reset, bring, opts) {
+  opts = opts || {}
+  var keep = opts.keep === true
+  var noAnim = opts.animate !== true
+  var opacity = peekOpacity(opts.opacity)
+  var bringAddress = hyprAddress(bring)
+  if (!isHyprAddress(bringAddress)) bringAddress = ""
   var want = []
   var list = addresses || []
   for (var i = 0; i < list.length; i++) {
     var address = hyprAddress(list[i])
     if (isHyprAddress(address)) want.push("[\"" + address + "\"]=true")
   }
-  return "if not _G.taskbar_peek_rule then "
+  var o = opacity + " override "
+  return "if _G.taskbar_peek_rule ~= \"" + opacity + "\" then "
     + "hl.window_rule({ name = \"" + PEEK_TAG + "\", match = { tag = \"" + PEEK_TAG + "\" }, "
-    + "opacity = \"0 override 0 override 0 override\" }) "
-    + "_G.taskbar_peek_rule = true end "
+    + "opacity = \"" + o + o + opacity + " override\" }) "
+    + "_G.taskbar_peek_rule = \"" + opacity + "\" end "
     + "local reset = " + (reset ? "true" : "false") + " "
     + "local had = _G.taskbar_peek or {} "
     + "local want = {" + want.join(",") + "} "
@@ -195,7 +255,23 @@ function peekLua(addresses, reset) {
     + "if reset or (want[a] or false) ~= (had[a] or false) then "
     + "hl.dispatch(hl.dsp.window.tag({ tag = (want[a] and \"+\" or \"-\") .. \"" + PEEK_TAG + "\", window = \"address:\" .. a })) "
     + "end end "
-    + "_G.taskbar_peek = want"
+    + "_G.taskbar_peek = want "
+    + (keep ? "_G.taskbar_peek_moved = nil " : "")
+    + "local bring = " + (bringAddress ? "\"" + bringAddress + "\"" : "nil") + " "
+    + "if reset or (_G.taskbar_peek_moved and _G.taskbar_peek_moved.a ~= bring) then " + peekRestoreLua(!noAnim) + "end "
+    + "if bring and not _G.taskbar_peek_moved then "
+    + "local t = \"address:\" .. bring "
+    + "local w = hl.get_window(t) "
+    + "local mon = hl.get_monitor_at_cursor() "
+    + "local here = mon and mon.active_workspace and mon.active_workspace.name "
+    + "if w and w.workspace and here and w.workspace.name ~= here then "
+    + "_G.taskbar_peek_moved = { a = bring, ws = w.workspace.name } "
+    + (noAnim ? "hl.dispatch(hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"1\", window = t })) " : "")
+    + "hl.dispatch(hl.dsp.window.move({ workspace = here, follow = false, window = t })) "
+    + "hl.dispatch(hl.dsp.window.alter_zorder({ mode = \"top\", window = t })) "
+    + "_G.taskbar_peek_noanim = _G.taskbar_peek_noanim or {} "
+    + "_G.taskbar_peek_noanim[bring] = true "
+    + "end end"
 }
 
 if (typeof module !== "undefined") {
@@ -216,6 +292,10 @@ if (typeof module !== "undefined") {
     claimingEntryId: claimingEntryId,
     hyprAddress: hyprAddress,
     PEEK_TAG: PEEK_TAG,
+    peekRestoreLua: peekRestoreLua,
+    peekOpacity: peekOpacity,
+    peekAnimLua: peekAnimLua,
+    bringHereLua: bringHereLua,
     isHyprAddress: isHyprAddress,
     peekLua: peekLua
   }
