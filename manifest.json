@@ -27,7 +27,8 @@
       "clickToMinimize": true,
       "previews": true,
       "showAppsButton": true,
-      "appsCommand": "omarchy-shell omarchy.dock apps"
+      "appsCommand": "omarchy-shell omarchy.dock apps",
+      "peek": true
     },
     "schema": [
       {
@@ -75,6 +76,13 @@
         "type": "boolean",
         "label": "Apps button",
         "description": "A start-style button that opens the app grid. Right-click it for taskbar settings.",
+        "defaultValue": true
+      },
+      {
+        "key": "peek",
+        "type": "boolean",
+        "label": "Aero Peek",
+        "description": "Rest on a window preview to fade every other window out and see that one where it sits.",
         "defaultValue": true
       }
     ]

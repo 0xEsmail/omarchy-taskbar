@@ -29,6 +29,7 @@ BarWidget {
   }
   readonly property bool clickToMinimize: setting("clickToMinimize", true) !== false
   readonly property bool previewsEnabled: setting("previews", true) !== false
+  readonly property bool peekEnabled: setting("peek", true) !== false
   readonly property bool showAppsButton: setting("showAppsButton", true) !== false
   readonly property string appsCommand: String(setting("appsCommand", "omarchy-shell omarchy.dock apps"))
 
@@ -239,6 +240,8 @@ BarWidget {
     syncItemModel()
     root.barHost = root.findBarHost()
     root.deferLift()
+    // Nothing stays faded from before a reload or crash.
+    root.applyPeek("", true)
   }
 
   function syncItemModel() {
@@ -466,6 +469,7 @@ BarWidget {
   }
 
   Component.onDestruction: {
+    root.applyPeek("", true)
     root.lifeToken.alive = false
     root.barHost = null
     if (root.liftedArea) root.liftedArea.z = 0
@@ -551,6 +555,92 @@ BarWidget {
     previewOpenTimer.stop()
     previewCloseTimer.stop()
     root.previewOpen = false
+    root.endPeek()
+  }
+
+  // ------------------------------------------------------------- peek
+  //
+  // Aero Peek: resting on a thumbnail fades every other window on screen out,
+  // so the hovered one shows where it sits; moving to the next thumbnail moves
+  // the peek along, and leaving the thumbnails brings everything back. Only a
+  // window on a workspace that is on screen can be peeked at.
+
+  property var peekHover: null
+  property string peekAddress: ""
+  property string peekApplied: ""
+
+  function visibleWorkspaceIds() {
+    var ids = {}
+    var monitors = Hyprland.monitors.values
+    for (var i = 0; i < monitors.length; i++)
+      if (monitors[i].activeWorkspace) ids[monitors[i].activeWorkspace.id] = true
+    return ids
+  }
+
+  function onScreen(window) {
+    return !!window && !window.minimized && root.visibleWorkspaceIds()[window.workspaceId] === true
+  }
+
+  function applyPeek(keepAddress, reset) {
+    var hide = []
+    if (keepAddress) {
+      var visible = root.visibleWorkspaceIds()
+      var toplevels = Hyprland.toplevels.values
+      for (var i = 0; i < toplevels.length; i++) {
+        var hypr = toplevels[i]
+        var address = Model.hyprAddress(hypr.address)
+        if (address === keepAddress || !hypr.workspace || visible[hypr.workspace.id] !== true) continue
+        hide.push(address)
+      }
+    }
+    hide.sort()
+    var key = hide.join(",")
+    if (key === root.peekApplied && !reset) return
+    root.peekApplied = key
+    Quickshell.execDetached(["hyprctl", "eval", Model.peekLua(hide, reset)])
+  }
+
+  function startPeek(window) {
+    peekEndTimer.stop()
+    if (!root.peekEnabled || !root.onScreen(window)) { root.endPeek(); return }
+    root.peekAddress = Model.hyprAddress(window.address)
+    root.applyPeek(root.peekAddress, false)
+  }
+
+  function endPeek() {
+    peekTimer.stop()
+    peekEndTimer.stop()
+    root.peekHover = null
+    if (!root.peekAddress) return
+    root.peekAddress = ""
+    root.applyPeek("", false)
+  }
+
+  function hoverTile(window, hovered) {
+    if (hovered) {
+      root.peekHover = window
+      if (!root.peekEnabled) return
+      // Already peeking: follow the pointer at once.
+      if (root.peekAddress) root.startPeek(window)
+      else peekTimer.restart()
+    } else if (root.peekHover === window) {
+      root.peekHover = null
+      peekTimer.stop()
+      // A short grace so sliding to the next thumbnail doesn't flash.
+      if (root.peekAddress) peekEndTimer.restart()
+    }
+  }
+
+  Timer {
+    id: peekTimer
+    interval: 500
+    onTriggered: if (root.peekHover && root.previewOpen) root.startPeek(root.peekHover)
+  }
+
+  Timer {
+    id: peekEndTimer
+    interval: 90
+    onTriggered: if (!root.peekHover) root.endPeek()
   }
 
   function tooltipFor(slot) {
@@ -568,6 +658,7 @@ BarWidget {
     var canPreview = root.previewsEnabled && slot.running
     if (root.previewOpen) {
       if (canPreview) {
+        if (root.previewSlot !== slot) root.endPeek()
         root.previewSlot = slot
         if (previewCard.anchor && typeof previewCard.anchor.updateAnchor === "function") previewCard.anchor.updateAnchor()
         return
@@ -1022,6 +1113,7 @@ BarWidget {
       if (containsMouse) previewCloseTimer.stop()
       else if (root.previewOpen) previewCloseTimer.restart()
     }
+    onOpenChanged: if (!open) root.endPeek()
 
     Row {
       id: previewRow
@@ -1056,6 +1148,7 @@ BarWidget {
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
       acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+      onContainsMouseChanged: root.hoverTile(tile.win, containsMouse || closeMouse.containsMouse)
       onClicked: function(event) {
         if (event.button === Qt.MiddleButton) {
           root.closeWindow(tile.win)
@@ -1128,6 +1221,7 @@ BarWidget {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
+            onContainsMouseChanged: root.hoverTile(tile.win, containsMouse || tileMouse.containsMouse)
             onClicked: root.closeWindow(tile.win)
           }
         }

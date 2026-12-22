@@ -164,6 +164,40 @@ function hyprAddress(address) {
   return value.indexOf("0x") === 0 ? value : "0x" + value
 }
 
+// Aero Peek. Windows to hide get this tag; a window rule makes tagged windows
+// fully transparent, and dropping the tag hands each window back its own
+// opacity, whatever its rules set it to. Hyprland's Lua keeps the hidden set,
+// so a call only touches windows whose state changes, and an empty list
+// undoes the peek. With reset, every window is untagged first (after a reload
+// or crash nothing can stay hidden).
+var PEEK_TAG = "0xesmail-taskbar-peek"
+
+function isHyprAddress(address) {
+  return /^0x[0-9a-fA-F]{1,16}$/.test(String(address || ""))
+}
+
+function peekLua(addresses, reset) {
+  var want = []
+  var list = addresses || []
+  for (var i = 0; i < list.length; i++) {
+    var address = hyprAddress(list[i])
+    if (isHyprAddress(address)) want.push("[\"" + address + "\"]=true")
+  }
+  return "if not _G.taskbar_peek_rule then "
+    + "hl.window_rule({ name = \"" + PEEK_TAG + "\", match = { tag = \"" + PEEK_TAG + "\" }, "
+    + "opacity = \"0 override 0 override 0 override\" }) "
+    + "_G.taskbar_peek_rule = true end "
+    + "local reset = " + (reset ? "true" : "false") + " "
+    + "local had = _G.taskbar_peek or {} "
+    + "local want = {" + want.join(",") + "} "
+    + "for _, w in ipairs(hl.get_windows()) do "
+    + "local a = tostring(w.address) "
+    + "if reset or (want[a] or false) ~= (had[a] or false) then "
+    + "hl.dispatch(hl.dsp.window.tag({ tag = (want[a] and \"+\" or \"-\") .. \"" + PEEK_TAG + "\", window = \"address:\" .. a })) "
+    + "end end "
+    + "_G.taskbar_peek = want"
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     MINIMIZED_WORKSPACE: MINIMIZED_WORKSPACE,
@@ -180,6 +214,9 @@ if (typeof module !== "undefined") {
     stepWindow: stepWindow,
     dropIndex: dropIndex,
     claimingEntryId: claimingEntryId,
-    hyprAddress: hyprAddress
+    hyprAddress: hyprAddress,
+    PEEK_TAG: PEEK_TAG,
+    isHyprAddress: isHyprAddress,
+    peekLua: peekLua
   }
 }

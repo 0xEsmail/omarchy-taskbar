@@ -97,4 +97,27 @@ test("hyprAddress", () => {
   assert.strictEqual(M.hyprAddress(""), "")
 })
 
+test("peekLua only lets real window addresses into the Lua", () => {
+  const lua = M.peekLua(["0x55f1a", "55f1b", "0x12\"); os.execute(\"id", "", null, "0xZZ"], false)
+  assert.ok(lua.includes('["0x55f1a"]=true'))
+  assert.ok(lua.includes('["0x55f1b"]=true'))
+  assert.ok(!lua.includes("os.execute"))
+  assert.ok(!lua.includes("0xZZ"))
+  assert.ok(lua.includes("local reset = false"))
+})
+
+test("peekLua with nothing to hide undoes the peek", () => {
+  const lua = M.peekLua([], true)
+  assert.ok(lua.includes("local want = {}"))
+  assert.ok(lua.includes("local reset = true"))
+  assert.ok(lua.includes(M.PEEK_TAG))
+})
+
+test("isHyprAddress", () => {
+  assert.ok(M.isHyprAddress("0x55f147e23360"))
+  assert.ok(!M.isHyprAddress("55f147e23360"))
+  assert.ok(!M.isHyprAddress("0x"))
+  assert.ok(!M.isHyprAddress("0x1 ; rm"))
+})
+
 console.log(`ok - ${passed} tests passed`)
