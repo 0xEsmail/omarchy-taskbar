@@ -30,6 +30,8 @@ BarWidget {
   readonly property bool clickToMinimize: setting("clickToMinimize", true) !== false
   readonly property bool previewsEnabled: setting("previews", true) !== false
   readonly property bool peekEnabled: setting("peek", true) !== false
+  readonly property bool showDesktopButton: setting("showDesktop", false) === true || setting("showDesktop", false) === "true"
+  readonly property string showDesktopScope: setting("showDesktopScope", "all") === "screen" ? "screen" : "all"
   readonly property int peekDelay: Math.max(0, Math.min(3000, Number(setting("peekDelay", 500)) || 0))
   readonly property int peekOpacityPercent: Number(setting("peekOpacity", 0)) || 0
   readonly property bool peekAnimate: setting("peekAnimation", "instant") === "animated"
@@ -769,7 +771,7 @@ BarWidget {
 
   Grid {
     id: strip
-    columns: root.vertical ? 1 : appRepeater.count + 1
+    columns: root.vertical ? 1 : appRepeater.count + 2
     spacing: Style.space(2)
 
     AppsButton {
@@ -780,6 +782,10 @@ BarWidget {
       id: appRepeater
       model: itemModel
       delegate: AppButton {}
+    }
+
+    ShowDesktopButton {
+      visible: root.showDesktopButton
     }
   }
 
@@ -818,6 +824,81 @@ BarWidget {
       : "transparent"
 
     Behavior on color { ColorAnimation { duration: Style.duration(120) } }
+  }
+
+  // Show desktop, like the sliver at the end of the Windows taskbar: click to
+  // minimize every window on this screen, click again to bring them back.
+  // Resting on it fades every window so the desktop shows (when peek is on).
+  function desktopPeek(on) {
+    desktopPeekTimer.stop()
+    var hide = []
+    if (on) {
+      var visible = root.visibleWorkspaceIds()
+      var toplevels = Hyprland.toplevels.values
+      for (var i = 0; i < toplevels.length; i++) {
+        var hypr = toplevels[i]
+        if (hypr.workspace && visible[hypr.workspace.id] === true) hide.push(Model.hyprAddress(hypr.address))
+      }
+    }
+    hide.sort()
+    var key = "desktop:" + hide.join(",")
+    if (!on && root.peekApplied.indexOf("desktop:") !== 0) return
+    if (key === root.peekApplied) return
+    root.peekApplied = on ? key : ""
+    Util.execDetached("hyprctl eval " + Util.shellQuote(Model.peekLua(hide, false, "", root.peekOptions({}))) + " >/dev/null")
+  }
+
+  function toggleDesktop() {
+    var fadeOff = root.peekApplied.indexOf("desktop:") === 0 ? Model.peekLua([], false, "", root.peekOptions({})) + " " : ""
+    desktopPeekTimer.stop()
+    root.peekApplied = ""
+    Util.execDetached("hyprctl eval " + Util.shellQuote(fadeOff + Model.showDesktopLua(root.showDesktopScope)) + " >/dev/null")
+  }
+
+  Timer {
+    id: desktopPeekTimer
+    interval: root.peekDelay
+    onTriggered: root.desktopPeek(true)
+  }
+
+  component ShowDesktopButton: Item {
+    id: desktopButton
+
+    width: root.vertical ? root.barSize : Style.space(10)
+    height: root.vertical ? Style.space(10) : root.barSize
+
+    Rectangle {
+      anchors.centerIn: parent
+      width: root.vertical ? parent.width - Style.space(10) : 1
+      height: root.vertical ? 1 : parent.height - Style.space(12)
+      color: root.fg
+      opacity: desktopMouse.containsMouse ? 0 : 0.35
+    }
+    SlotBackground {
+      hovered: desktopMouse.containsMouse
+      pressed: desktopMouse.pressed
+      active: false
+    }
+
+    MouseArea {
+      id: desktopMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      acceptedButtons: Qt.LeftButton
+      onClicked: {
+        if (root.bar) root.bar.hideTooltip(desktopButton)
+        root.toggleDesktop()
+      }
+      onEntered: {
+        if (root.bar) root.bar.showTooltip(desktopButton, strings.t("desktop.tooltip"))
+        if (root.peekEnabled) desktopPeekTimer.restart()
+      }
+      onExited: {
+        if (root.bar) root.bar.hideTooltip(desktopButton)
+        root.desktopPeek(false)
+      }
+    }
   }
 
   // A start-style button: left opens the app grid, right opens settings.

@@ -151,4 +151,14 @@ test("bringHereLua only accepts a real window address", () => {
   assert.strictEqual(M.bringHereLua("0x1\"); os.execute(\"id"), "")
 })
 
+test("showDesktopLua collects every shown window before minimizing any", () => {
+  const lua = M.showDesktopLua()
+  assert.ok(lua.includes(M.MINIMIZED_WORKSPACE))
+  assert.ok(lua.includes("omarchy-minimized-from-"))
+  assert.ok(lua.indexOf("hl.get_windows()") < lua.lastIndexOf("for n, list in pairs(lists)"))
+  assert.ok(lua.includes("hl.get_monitors()"))
+  assert.ok(M.showDesktopLua("screen").includes("hl.get_monitor_at_cursor()"))
+  assert.ok(!M.showDesktopLua("screen").includes("hl.get_monitors()"))
+})
+
 console.log(`ok - ${passed} tests passed`)

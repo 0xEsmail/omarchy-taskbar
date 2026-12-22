@@ -29,7 +29,9 @@
       "peek": true,
       "peekDelay": 500,
       "peekOpacity": 0,
-      "peekAnimation": "instant"
+      "peekAnimation": "instant",
+      "showDesktop": false,
+      "showDesktopScope": "all"
     },
     "schema": [
       {
@@ -113,6 +115,21 @@
         "description": "instant: the window appears in place. animated: Hyprland's window animation plays as it comes over and goes back.",
         "options": ["instant", "animated"],
         "defaultValue": "instant"
+      },
+      {
+        "key": "showDesktop",
+        "type": "boolean",
+        "label": "Show desktop button",
+        "description": "A sliver at the end of the taskbar: click to minimize every window on that screen, click again to bring them back. Rest on it to peek at the desktop.",
+        "defaultValue": false
+      },
+      {
+        "key": "showDesktopScope",
+        "type": "enum",
+        "label": "Show desktop covers",
+        "description": "all: every screen, like Windows. screen: only the screen whose taskbar you click.",
+        "options": ["all", "screen"],
+        "defaultValue": "all"
       }
     ]
   }

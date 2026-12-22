@@ -209,6 +209,63 @@ function bringHereLua(address) {
     + "end end"
 }
 
+// Show desktop, toggled. scope "all" covers the workspaces every monitor
+// shows, as Windows does; "screen" only the one under the pointer. If any of
+// those workspaces has windows put away by an earlier call, they come back
+// (and the window that had focus gets it again); otherwise every window on
+// them is minimized the way minimizeWindow does (tag + the minimized special
+// workspace). Records live in Hyprland's Lua, one per workspace. The window
+// list is copied before anything moves, since moving changes it.
+function showDesktopLua(scope) {
+  var M = MINIMIZED_WORKSPACE
+  var all = scope !== "screen"
+  return "_G.taskbar_desktop = _G.taskbar_desktop or {} "
+    + "local D = _G.taskbar_desktop "
+    + "local targets = {} "
+    + (all
+      ? "for _, m in ipairs(hl.get_monitors()) do local ws = m.active_workspace "
+        + "if ws and ws.id and ws.id >= 1 then targets[tostring(ws.name)] = tostring(ws.id) end end "
+      : "local m = hl.get_monitor_at_cursor() local ws = m and m.active_workspace "
+        + "if ws and ws.id and ws.id >= 1 then targets[tostring(ws.name)] = tostring(ws.id) end ")
+    + "local saved = false "
+    + "for n in pairs(targets) do if D[n] then saved = true end end "
+    + "if saved then "
+    + "local focus = nil "
+    + "for n in pairs(targets) do "
+    + "local rec = D[n] "
+    + "if rec then "
+    + "D[n] = nil "
+    + "if rec.focus then focus = rec.focus end "
+    + "for i = #rec, 1, -1 do "
+    + "local t = \"address:\" .. rec[i] "
+    + "local w = hl.get_window(t) "
+    + "if w and w.workspace and tostring(w.workspace.name) == \"" + M + "\" then "
+    + "hl.dispatch(hl.dsp.window.move({ workspace = n, follow = false, window = t })) "
+    + "hl.dispatch(hl.dsp.window.tag({ tag = \"-omarchy-minimized-from-\" .. targets[n], window = t })) "
+    + "end end end end "
+    + "if focus and hl.get_window(\"address:\" .. focus) then hl.dispatch(hl.dsp.focus({ window = \"address:\" .. focus })) end "
+    + "else "
+    + "local aw = hl.get_active_window() "
+    + "local awa = aw and tostring(aw.address) or nil "
+    + "local lists = {} "
+    + "for _, w in ipairs(hl.get_windows()) do "
+    + "local n = w.workspace and tostring(w.workspace.name) "
+    + "if n and targets[n] then "
+    + "lists[n] = lists[n] or {} "
+    + "local a = tostring(w.address) "
+    + "lists[n][#lists[n] + 1] = a "
+    + "if a == awa then lists[n].focus = a end "
+    + "end end "
+    + "for n, list in pairs(lists) do "
+    + "for _, a in ipairs(list) do "
+    + "local t = \"address:\" .. a "
+    + "hl.dispatch(hl.dsp.window.tag({ tag = \"+omarchy-minimized-from-\" .. targets[n], window = t })) "
+    + "hl.dispatch(hl.dsp.window.move({ workspace = \"" + M + "\", follow = false, window = t })) "
+    + "end "
+    + "D[n] = list "
+    + "end end"
+}
+
 // Run a little after a peek: lets moved windows animate again.
 function peekAnimLua() {
   return "for a in pairs(_G.taskbar_peek_noanim or {}) do "
@@ -296,6 +353,7 @@ if (typeof module !== "undefined") {
     peekOpacity: peekOpacity,
     peekAnimLua: peekAnimLua,
     bringHereLua: bringHereLua,
+    showDesktopLua: showDesktopLua,
     isHyprAddress: isHyprAddress,
     peekLua: peekLua
   }
