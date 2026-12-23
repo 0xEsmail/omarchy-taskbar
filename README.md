@@ -10,6 +10,8 @@ running apps sit side by side, so you get a dock without adding a second bar.
 - **Pinned and running apps** in one row. Pinned apps stay put; running apps join at the end.
 - **Click to switch.** Click an app to open it or focus it. Click again to cycle its windows. Click the focused app to minimize it, like Windows.
 - **Live window previews** on hover. Click one to switch to it, or ✕ / middle-click to close it.
+- **Aero Peek.** Rest on a preview and every other window fades out, so you see the real window. One that is minimized, or on another workspace or monitor, comes over for the peek and goes back after; click the preview to keep it.
+- **Show desktop** (off by default): a strip at the end of the taskbar minimizes every window, and brings them back on the next click.
 - **Jump lists** on right-click: every window, new window, pin/unpin, move left/right, move to this workspace, minimize/restore, close / close all.
 - **Drag to reorder.** Pinned order is saved, and a drag can't knock Taskbar off the bar.
 - **No cursor jump.** Hyprland normally warps the pointer onto a window it focuses. Taskbar switches that off for the instant of the click, so your mouse stays where you clicked.
@@ -50,6 +52,7 @@ omarchy plugin remove 0xesmail.taskbar
 | **Right-click** | Jump list: windows, new window, pin/unpin, move left/right, move here, minimize/restore, close |
 | **Drag** an app | Reorder: drop it where the accent line shows (left or right button) |
 | **Hover** | Live previews of the app's windows |
+| **Rest on a preview** | Aero Peek: the other windows fade out until you leave |
 | **Scroll** over an app | Cycle through its windows |
 | **⊞ button** | Left-click: app grid. Right-click: settings |
 
@@ -81,6 +84,12 @@ or on the `0xesmail.taskbar` entry in `~/.config/omarchy/shell.json`:
 | `filter` | `"all"` | Which windows to list: `"all"`, `"monitor"` (this monitor), `"workspace"` (visible workspace) |
 | `clickToMinimize` | `true` | Clicking the focused app minimizes it |
 | `previews` | `true` | Live thumbnails on hover |
+| `peek` | `true` | Aero Peek when resting on a thumbnail |
+| `peekDelay` | `500` | How long to rest before the peek starts, in ms |
+| `peekOpacity` | `0` | How visible the other windows stay, in percent (`0` hides them) |
+| `peekAnimation` | `"instant"` | `"animated"` animates a window coming over and going back |
+| `showDesktop` | `false` | Show the Show desktop strip |
+| `showDesktopScope` | `"all"` | Which screens it clears: `"all"`, `"screen"` (the one you click on) |
 | `showAppsButton` | `true` | Show the ⊞ button |
 | `appsCommand` | `omarchy-shell omarchy.dock apps` | What the ⊞ button runs |
 

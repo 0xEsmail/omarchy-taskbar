@@ -1,9 +1,15 @@
 {
   "apps.tooltip": "Apps (right-click for taskbar settings)",
-  "tooltip.windows": { "one": "%1 — %2 window", "other": "%1 — %2 windows" },
+  "tooltip.windows": {
+    "one": "%1 — %2 window",
+    "other": "%1 — %2 windows"
+  },
   "preview.minimized": "Minimized",
   "preview.workspace": "Workspace %1",
-  "menu.windowCount": { "one": "%1 window", "other": "%1 windows" },
+  "menu.windowCount": {
+    "one": "%1 window",
+    "other": "%1 windows"
+  },
   "menu.notRunning": "Not running",
   "menu.newWindow": "New window",
   "menu.open": "Open",
@@ -18,7 +24,10 @@
   "menu.minimize": "Minimize",
   "menu.restore": "Restore",
   "menu.close": "Close window",
-  "menu.closeAll": { "one": "Close window", "other": "Close all %1 windows" },
+  "menu.closeAll": {
+    "one": "Close window",
+    "other": "Close all %1 windows"
+  },
   "settings.title": "Taskbar",
   "settings.hint": "Drag an app to move it · scroll to cycle windows",
   "settings.labels": "WINDOW TITLES",
@@ -30,7 +39,9 @@
   "settings.filterMonitor": "This monitor",
   "settings.filterWorkspace": "This workspace",
   "settings.previews": "Live window previews",
+  "settings.peek": "Aero Peek on previews",
   "settings.clickToMinimize": "Click focused app to minimize",
   "settings.pinFocused": "Pin the focused app",
-  "settings.hideAppsButton": "Hide this apps button"
+  "settings.hideAppsButton": "Hide this apps button",
+  "desktop.tooltip": "Show desktop (click again to bring windows back)"
 }

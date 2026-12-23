@@ -7,9 +7,7 @@
   "license": "MIT",
   "homepage": "https://github.com/0xEsmail/omarchy-taskbar",
   "description": "A Windows-style taskbar inside the Omarchy bar: pinned and running apps, click to switch or minimize, live window previews, jump-list menus, and no cursor jump when you click.",
-  "kinds": [
-    "bar-widget"
-  ],
+  "kinds": ["bar-widget"],
   "entryPoints": {
     "barWidget": "Taskbar.qml"
   },
@@ -27,7 +25,13 @@
       "clickToMinimize": true,
       "previews": true,
       "showAppsButton": true,
-      "appsCommand": "omarchy-shell omarchy.dock apps"
+      "appsCommand": "omarchy-shell omarchy.dock apps",
+      "peek": true,
+      "peekDelay": 500,
+      "peekOpacity": 0,
+      "peekAnimation": "instant",
+      "showDesktop": false,
+      "showDesktopScope": "all"
     },
     "schema": [
       {
@@ -76,6 +80,56 @@
         "label": "Apps button",
         "description": "A start-style button that opens the app grid. Right-click it for taskbar settings.",
         "defaultValue": true
+      },
+      {
+        "key": "peek",
+        "type": "boolean",
+        "label": "Aero Peek",
+        "description": "Rest on a window preview to fade every other window out and see that one where it sits.",
+        "defaultValue": true
+      },
+      {
+        "key": "peekDelay",
+        "type": "integer",
+        "min": 0,
+        "max": 2000,
+        "step": 50,
+        "label": "Peek delay",
+        "description": "How long to rest on a preview before the peek starts, in milliseconds.",
+        "defaultValue": 500
+      },
+      {
+        "key": "peekOpacity",
+        "type": "integer",
+        "min": 0,
+        "max": 90,
+        "step": 5,
+        "label": "Other windows during peek",
+        "description": "How visible every other window stays while peeking, in percent. 0 hides them.",
+        "defaultValue": 0
+      },
+      {
+        "key": "peekAnimation",
+        "type": "enum",
+        "label": "Peek window motion",
+        "description": "instant: the window appears in place. animated: Hyprland's window animation plays as it comes over and goes back.",
+        "options": ["instant", "animated"],
+        "defaultValue": "instant"
+      },
+      {
+        "key": "showDesktop",
+        "type": "boolean",
+        "label": "Show desktop button",
+        "description": "A sliver at the end of the taskbar: click to minimize every window on that screen, click again to bring them back. Rest on it to peek at the desktop.",
+        "defaultValue": false
+      },
+      {
+        "key": "showDesktopScope",
+        "type": "enum",
+        "label": "Show desktop covers",
+        "description": "all: every screen, like Windows. screen: only the screen whose taskbar you click.",
+        "options": ["all", "screen"],
+        "defaultValue": "all"
       }
     ]
   }

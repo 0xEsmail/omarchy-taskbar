@@ -29,6 +29,19 @@ BarWidget {
   }
   readonly property bool clickToMinimize: setting("clickToMinimize", true) !== false
   readonly property bool previewsEnabled: setting("previews", true) !== false
+  // `omarchy bar set` may store false as text, so accept both.
+  readonly property bool peekEnabled: String(setting("peek", true)) !== "false"
+  readonly property bool showDesktopButton: setting("showDesktop", false) === true || setting("showDesktop", false) === "true"
+  readonly property string showDesktopScope: setting("showDesktopScope", "all") === "screen" ? "screen" : "all"
+  readonly property int peekDelay: Math.max(0, Math.min(3000, Number(setting("peekDelay", 500)) || 0))
+  readonly property int peekOpacityPercent: Number(setting("peekOpacity", 0)) || 0
+  readonly property bool peekAnimate: setting("peekAnimation", "instant") === "animated"
+
+  function peekOptions(extra) {
+    var opts = { opacity: root.peekOpacityPercent, animate: root.peekAnimate }
+    for (var k in extra) opts[k] = extra[k]
+    return opts
+  }
   readonly property bool showAppsButton: setting("showAppsButton", true) !== false
   readonly property string appsCommand: String(setting("appsCommand", "omarchy-shell omarchy.dock apps"))
 
@@ -239,6 +252,8 @@ BarWidget {
     syncItemModel()
     root.barHost = root.findBarHost()
     root.deferLift()
+    // Nothing stays faded from before a reload or crash.
+    root.applyPeek("", true)
   }
 
   function syncItemModel() {
@@ -306,8 +321,10 @@ BarWidget {
   // ------------------------------------------------------------- windows
 
   // Focus without Hyprland warping the cursor to the window.
-  function warplessLua(steps) {
-    return "local prev = hl.get_config(\"cursor.no_warps\") "
+  // prefix runs first; by default it sends a peeked window back home.
+  function warplessLua(steps, prefix) {
+    return (prefix === undefined ? Model.peekRestoreLua() : prefix)
+      + "local prev = hl.get_config(\"cursor.no_warps\") "
       + "if prev == nil then prev = false end "
       + "hl.config({ cursor = { no_warps = true } }) "
       + "local ok, err = pcall(function() "
@@ -317,8 +334,8 @@ BarWidget {
       + "if not ok then error(err) end"
   }
 
-  function dispatch(steps, after) {
-    var command = "hyprctl eval " + Util.shellQuote(root.warplessLua(steps)) + " >/dev/null"
+  function dispatch(steps, after, prefix) {
+    var command = "hyprctl eval " + Util.shellQuote(root.warplessLua(steps, prefix)) + " >/dev/null"
     if (after && after.length > 0) command += "; sleep 0.4; hyprctl eval " + Util.shellQuote(root.warplessLua(after)) + " >/dev/null"
     Util.execDetached(command)
   }
@@ -328,7 +345,9 @@ BarWidget {
   }
 
   // Focus and raise; minimized windows come back to the current workspace.
-  function focusWindow(window) {
+  // bringHere: a preview was clicked, so the window opens on the screen under
+  // the pointer, even when the click came before any peek brought it over.
+  function focusWindow(window, bringHere) {
     if (!window) return
     if (!Model.hyprAddress(window.address)) {
       if (window.toplevel) window.toplevel.activate()
@@ -337,7 +356,24 @@ BarWidget {
     var target = root.windowTarget(window)
     var steps = []
     var after = []
-    if (window.minimized) {
+    // Clicked while peeking: the peek ends here, and a window brought over
+    // for it stays on this screen.
+    var prefix = undefined
+    if (root.peekAddress) {
+      var kept = Model.hyprAddress(window.address) === root.peekAddress
+      prefix = Model.peekLua([], false, "", root.peekOptions({ keep: kept })) + " "
+      if (kept) after.push("hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"unset\", " + target + " })")
+      peekTimer.stop()
+      peekEndTimer.stop()
+      root.peekHover = null
+      root.peekAddress = ""
+      root.peekBrought = ""
+      root.peekFrozen = null
+      root.peekApplied = ""
+    }
+    if (bringHere) {
+      prefix = (prefix || Model.peekRestoreLua()) + Model.bringHereLua(Model.hyprAddress(window.address)) + " "
+    } else if (window.minimized) {
       var workspace = root.focusedWorkspaceId
       if (!(workspace >= 1)) return
       steps.push("hl.dsp.window.set_prop({ prop = \"no_anim\", value = \"1\", " + target + " })")
@@ -346,7 +382,17 @@ BarWidget {
     }
     steps.push("hl.dsp.focus({ " + target + " })")
     steps.push("hl.dsp.window.alter_zorder({ mode = \"top\", " + target + " })")
-    root.dispatch(steps, after)
+    root.dispatch(steps, after, prefix)
+  }
+
+  // A preview was clicked: end the peek, raise the window, close the previews.
+  // Focus first: closing the preview ends the peek, which would send a window
+  // brought over for it back before the click could keep it. Both steps live
+  // here because ending the peek rebuilds the thumbnails, and the clicked one
+  // can't run anything after that.
+  function openFromPreview(window) {
+    root.focusWindow(window, true)
+    root.closePreview()
   }
 
   // Same minimized workspace Omarchy's dock uses.
@@ -368,6 +414,7 @@ BarWidget {
   }
 
   function closeWindow(window) {
+    root.endPeek()
     if (window && window.toplevel) window.toplevel.close()
   }
 
@@ -466,6 +513,7 @@ BarWidget {
   }
 
   Component.onDestruction: {
+    root.applyPeek("", true)
     root.lifeToken.alive = false
     root.barHost = null
     if (root.liftedArea) root.liftedArea.z = 0
@@ -551,6 +599,105 @@ BarWidget {
     previewOpenTimer.stop()
     previewCloseTimer.stop()
     root.previewOpen = false
+    root.endPeek()
+  }
+
+  // ------------------------------------------------------------- peek
+  //
+  // Aero Peek: resting on a thumbnail fades every other window on screen out,
+  // so the hovered one shows where it sits; moving to the next thumbnail moves
+  // the peek along, and leaving the thumbnails brings everything back. Only a
+  // window on a workspace that is on screen can be peeked at.
+
+  property var peekHover: null
+  property string peekAddress: ""
+  property string peekBrought: ""
+  property var peekFrozen: null
+  property string peekApplied: ""
+
+  function visibleWorkspaceIds() {
+    var ids = {}
+    var monitors = Hyprland.monitors.values
+    for (var i = 0; i < monitors.length; i++)
+      if (monitors[i].activeWorkspace) ids[monitors[i].activeWorkspace.id] = true
+    return ids
+  }
+
+  function onScreen(window) {
+    return !!window && !window.minimized && root.visibleWorkspaceIds()[window.workspaceId] === true
+  }
+
+  function applyPeek(keepAddress, reset, bringAddress) {
+    var hide = []
+    if (keepAddress) {
+      var visible = root.visibleWorkspaceIds()
+      var toplevels = Hyprland.toplevels.values
+      for (var i = 0; i < toplevels.length; i++) {
+        var hypr = toplevels[i]
+        var address = Model.hyprAddress(hypr.address)
+        if (address === keepAddress || !hypr.workspace || visible[hypr.workspace.id] !== true) continue
+        hide.push(address)
+      }
+    }
+    hide.sort()
+    var bring = bringAddress || ""
+    var key = hide.join(",") + "|" + bring
+    if (key === root.peekApplied && !reset) return
+    root.peekApplied = key
+    Util.execDetached("hyprctl eval " + Util.shellQuote(Model.peekLua(hide, reset, bring, root.peekOptions({}))) + " >/dev/null"
+      + "; sleep 0.4; hyprctl eval " + Util.shellQuote(Model.peekAnimLua()) + " >/dev/null")
+  }
+
+  function startPeek(window) {
+    peekEndTimer.stop()
+    var address = window ? Model.hyprAddress(window.address) : ""
+    if (!root.peekEnabled || !Model.isHyprAddress(address)) { root.endPeek(); return }
+    if (!root.peekFrozen && root.previewSlot && root.previewSlot.item)
+      root.peekFrozen = root.previewSlot.item.windows
+    root.peekAddress = address
+    // Always ask to bring it to the screen under the pointer; the Lua leaves
+    // it alone when it is already on that screen's workspace.
+    var bring = address
+    root.peekBrought = bring
+    root.applyPeek(address, false, bring)
+  }
+
+  function endPeek() {
+    peekTimer.stop()
+    peekEndTimer.stop()
+    root.peekHover = null
+    if (!root.peekAddress) return
+    root.peekAddress = ""
+    root.peekBrought = ""
+    root.peekFrozen = null
+    root.applyPeek("", false)
+  }
+
+  function hoverTile(window, hovered) {
+    if (hovered) {
+      root.peekHover = window
+      if (!root.peekEnabled) return
+      // Already peeking: follow the pointer at once.
+      if (root.peekAddress) root.startPeek(window)
+      else peekTimer.restart()
+    } else if (root.peekHover === window) {
+      root.peekHover = null
+      peekTimer.stop()
+      // A short grace so sliding to the next thumbnail doesn't flash.
+      if (root.peekAddress) peekEndTimer.restart()
+    }
+  }
+
+  Timer {
+    id: peekTimer
+    interval: root.peekDelay
+    onTriggered: if (root.peekHover && root.previewOpen) root.startPeek(root.peekHover)
+  }
+
+  Timer {
+    id: peekEndTimer
+    interval: 90
+    onTriggered: if (!root.peekHover) root.endPeek()
   }
 
   function tooltipFor(slot) {
@@ -568,6 +715,7 @@ BarWidget {
     var canPreview = root.previewsEnabled && slot.running
     if (root.previewOpen) {
       if (canPreview) {
+        if (root.previewSlot !== slot) root.endPeek()
         root.previewSlot = slot
         if (previewCard.anchor && typeof previewCard.anchor.updateAnchor === "function") previewCard.anchor.updateAnchor()
         return
@@ -634,7 +782,7 @@ BarWidget {
 
   Grid {
     id: strip
-    columns: root.vertical ? 1 : appRepeater.count + 1
+    columns: root.vertical ? 1 : appRepeater.count + 2
     spacing: Style.space(2)
 
     AppsButton {
@@ -645,6 +793,10 @@ BarWidget {
       id: appRepeater
       model: itemModel
       delegate: AppButton {}
+    }
+
+    ShowDesktopButton {
+      visible: root.showDesktopButton
     }
   }
 
@@ -683,6 +835,81 @@ BarWidget {
       : "transparent"
 
     Behavior on color { ColorAnimation { duration: Style.duration(120) } }
+  }
+
+  // Show desktop, like the sliver at the end of the Windows taskbar: click to
+  // minimize every window on this screen, click again to bring them back.
+  // Resting on it fades every window so the desktop shows (when peek is on).
+  function desktopPeek(on) {
+    desktopPeekTimer.stop()
+    var hide = []
+    if (on) {
+      var visible = root.visibleWorkspaceIds()
+      var toplevels = Hyprland.toplevels.values
+      for (var i = 0; i < toplevels.length; i++) {
+        var hypr = toplevels[i]
+        if (hypr.workspace && visible[hypr.workspace.id] === true) hide.push(Model.hyprAddress(hypr.address))
+      }
+    }
+    hide.sort()
+    var key = "desktop:" + hide.join(",")
+    if (!on && root.peekApplied.indexOf("desktop:") !== 0) return
+    if (key === root.peekApplied) return
+    root.peekApplied = on ? key : ""
+    Util.execDetached("hyprctl eval " + Util.shellQuote(Model.peekLua(hide, false, "", root.peekOptions({}))) + " >/dev/null")
+  }
+
+  function toggleDesktop() {
+    var fadeOff = root.peekApplied.indexOf("desktop:") === 0 ? Model.peekLua([], false, "", root.peekOptions({})) + " " : ""
+    desktopPeekTimer.stop()
+    root.peekApplied = ""
+    Util.execDetached("hyprctl eval " + Util.shellQuote(fadeOff + Model.showDesktopLua(root.showDesktopScope)) + " >/dev/null")
+  }
+
+  Timer {
+    id: desktopPeekTimer
+    interval: root.peekDelay
+    onTriggered: root.desktopPeek(true)
+  }
+
+  component ShowDesktopButton: Item {
+    id: desktopButton
+
+    width: root.vertical ? root.barSize : Style.space(10)
+    height: root.vertical ? Style.space(10) : root.barSize
+
+    Rectangle {
+      anchors.centerIn: parent
+      width: root.vertical ? parent.width - Style.space(10) : 1
+      height: root.vertical ? 1 : parent.height - Style.space(12)
+      color: root.fg
+      opacity: desktopMouse.containsMouse ? 0 : 0.35
+    }
+    SlotBackground {
+      hovered: desktopMouse.containsMouse
+      pressed: desktopMouse.pressed
+      active: false
+    }
+
+    MouseArea {
+      id: desktopMouse
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      acceptedButtons: Qt.LeftButton
+      onClicked: {
+        if (root.bar) root.bar.hideTooltip(desktopButton)
+        root.toggleDesktop()
+      }
+      onEntered: {
+        if (root.bar) root.bar.showTooltip(desktopButton, strings.t("desktop.tooltip"))
+        if (root.peekEnabled) desktopPeekTimer.restart()
+      }
+      onExited: {
+        if (root.bar) root.bar.hideTooltip(desktopButton)
+        root.desktopPeek(false)
+      }
+    }
   }
 
   // A start-style button: left opens the app grid, right opens settings.
@@ -1001,7 +1228,10 @@ BarWidget {
   PopupCard {
     id: previewCard
 
-    readonly property var windows: root.previewSlot && root.previewSlot.item ? root.previewSlot.item.windows : []
+    // Frozen while peeking: moving a window rebuilds the list, which would
+    // recreate every thumbnail under the pointer.
+    readonly property var windows: root.peekFrozen ? root.peekFrozen
+      : (root.previewSlot && root.previewSlot.item ? root.previewSlot.item.windows : [])
     readonly property int tileWidth: {
       var count = Math.max(1, windows.length)
       var room = previewCard.availableCardWidth > 0 ? previewCard.availableCardWidth - previewCard.padding * 2 : root.previewTileWidth * count
@@ -1022,6 +1252,7 @@ BarWidget {
       if (containsMouse) previewCloseTimer.stop()
       else if (root.previewOpen) previewCloseTimer.restart()
     }
+    onOpenChanged: if (!open) root.endPeek()
 
     Row {
       id: previewRow
@@ -1032,6 +1263,34 @@ BarWidget {
         delegate: PreviewTile {}
       }
     }
+  }
+
+  // Hyprland's title bars (hyprbars) take a click on a title bar unless a layer
+  // surface covers it, and they don't count a layer's popups. A title bar
+  // behind the previews, often the peeked window's own, would swallow clicks
+  // on the thumbnails. This invisible surface sits right behind the card so
+  // the title bar counts as covered; the popup is above it and gets the input.
+  PanelWindow {
+    id: previewShield
+
+    readonly property var barWindow: previewCard.anchorWindow
+    readonly property string edge: root.bar ? String(root.bar.position || "top") : "top"
+
+    screen: previewCard.popupScreen
+    visible: previewCard.open && !!previewCard.popupScreen
+    color: "transparent"
+    exclusionMode: ExclusionMode.Ignore
+    WlrLayershell.layer: WlrLayer.Top
+    WlrLayershell.namespace: "0xesmail-taskbar-shield"
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    anchors { top: true; left: true }
+    // The card's position is relative to the bar window, at its screen edge.
+    margins.left: Math.round(previewCard.anchor.rect.x)
+      + (edge === "right" && barWindow ? previewCard.screenW - barWindow.width : 0)
+    margins.top: Math.round(previewCard.anchor.rect.y)
+      + (edge === "bottom" && barWindow ? previewCard.screenH - barWindow.height : 0)
+    implicitWidth: previewCard.implicitWidth
+    implicitHeight: previewCard.implicitHeight
   }
 
   component PreviewTile: Rectangle {
@@ -1056,13 +1315,13 @@ BarWidget {
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
       acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+      onContainsMouseChanged: root.hoverTile(tile.win, containsMouse || closeMouse.containsMouse)
       onClicked: function(event) {
         if (event.button === Qt.MiddleButton) {
           root.closeWindow(tile.win)
           return
         }
-        root.closePreview()
-        root.focusWindow(tile.win)
+        root.openFromPreview(tile.win)
       }
     }
 
@@ -1128,6 +1387,7 @@ BarWidget {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
+            onContainsMouseChanged: root.hoverTile(tile.win, containsMouse || tileMouse.containsMouse)
             onClicked: root.closeWindow(tile.win)
           }
         }
@@ -1348,6 +1608,15 @@ BarWidget {
         checked: root.previewsEnabled
         keepOpen: true
         onTriggered: root.saveSettings({ previews: !root.previewsEnabled })
+      }
+
+      // A peek starts from a preview, so there is nothing to switch without them.
+      MenuRow {
+        visible: root.settingsMenuOpen && root.previewsEnabled
+        text: strings.t("settings.peek")
+        checked: root.peekEnabled
+        keepOpen: true
+        onTriggered: root.saveSettings({ peek: !root.peekEnabled })
       }
 
       MenuRow {
