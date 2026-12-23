@@ -29,7 +29,8 @@ BarWidget {
   }
   readonly property bool clickToMinimize: setting("clickToMinimize", true) !== false
   readonly property bool previewsEnabled: setting("previews", true) !== false
-  readonly property bool peekEnabled: setting("peek", true) !== false
+  // `omarchy bar set` may store false as text, so accept both.
+  readonly property bool peekEnabled: String(setting("peek", true)) !== "false"
   readonly property bool showDesktopButton: setting("showDesktop", false) === true || setting("showDesktop", false) === "true"
   readonly property string showDesktopScope: setting("showDesktopScope", "all") === "screen" ? "screen" : "all"
   readonly property int peekDelay: Math.max(0, Math.min(3000, Number(setting("peekDelay", 500)) || 0))
@@ -1607,6 +1608,15 @@ BarWidget {
         checked: root.previewsEnabled
         keepOpen: true
         onTriggered: root.saveSettings({ previews: !root.previewsEnabled })
+      }
+
+      // A peek starts from a preview, so there is nothing to switch without them.
+      MenuRow {
+        visible: root.settingsMenuOpen && root.previewsEnabled
+        text: strings.t("settings.peek")
+        checked: root.peekEnabled
+        keepOpen: true
+        onTriggered: root.saveSettings({ peek: !root.peekEnabled })
       }
 
       MenuRow {

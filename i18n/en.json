@@ -39,6 +39,7 @@
   "settings.filterMonitor": "This monitor",
   "settings.filterWorkspace": "This workspace",
   "settings.previews": "Live window previews",
+  "settings.peek": "Aero Peek on previews",
   "settings.clickToMinimize": "Click focused app to minimize",
   "settings.pinFocused": "Pin the focused app",
   "settings.hideAppsButton": "Hide this apps button",
