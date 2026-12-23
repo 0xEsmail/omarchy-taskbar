@@ -384,6 +384,16 @@ BarWidget {
     root.dispatch(steps, after, prefix)
   }
 
+  // A preview was clicked: end the peek, raise the window, close the previews.
+  // Focus first: closing the preview ends the peek, which would send a window
+  // brought over for it back before the click could keep it. Both steps live
+  // here because ending the peek rebuilds the thumbnails, and the clicked one
+  // can't run anything after that.
+  function openFromPreview(window) {
+    root.focusWindow(window, true)
+    root.closePreview()
+  }
+
   // Same minimized workspace Omarchy's dock uses.
   function minimizeWindow(window) {
     if (!window || window.minimized || !Model.hyprAddress(window.address)) return
@@ -1254,6 +1264,34 @@ BarWidget {
     }
   }
 
+  // Hyprland's title bars (hyprbars) take a click on a title bar unless a layer
+  // surface covers it, and they don't count a layer's popups. A title bar
+  // behind the previews, often the peeked window's own, would swallow clicks
+  // on the thumbnails. This invisible surface sits right behind the card so
+  // the title bar counts as covered; the popup is above it and gets the input.
+  PanelWindow {
+    id: previewShield
+
+    readonly property var barWindow: previewCard.anchorWindow
+    readonly property string edge: root.bar ? String(root.bar.position || "top") : "top"
+
+    screen: previewCard.popupScreen
+    visible: previewCard.open && !!previewCard.popupScreen
+    color: "transparent"
+    exclusionMode: ExclusionMode.Ignore
+    WlrLayershell.layer: WlrLayer.Top
+    WlrLayershell.namespace: "0xesmail-taskbar-shield"
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    anchors { top: true; left: true }
+    // The card's position is relative to the bar window, at its screen edge.
+    margins.left: Math.round(previewCard.anchor.rect.x)
+      + (edge === "right" && barWindow ? previewCard.screenW - barWindow.width : 0)
+    margins.top: Math.round(previewCard.anchor.rect.y)
+      + (edge === "bottom" && barWindow ? previewCard.screenH - barWindow.height : 0)
+    implicitWidth: previewCard.implicitWidth
+    implicitHeight: previewCard.implicitHeight
+  }
+
   component PreviewTile: Rectangle {
     id: tile
 
@@ -1282,10 +1320,7 @@ BarWidget {
           root.closeWindow(tile.win)
           return
         }
-        // Focus first: closing the preview ends the peek, which would send
-        // a window brought over for it back before the click could keep it.
-        root.focusWindow(tile.win, true)
-        root.closePreview()
+        root.openFromPreview(tile.win)
       }
     }
 
